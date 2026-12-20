@@ -28,6 +28,34 @@ import { capture, parseRoom, remainingMs, roomCode, winner, type Player } from '
 const demoAdjectives = ['Amber', 'Velvet', 'Silver', 'Golden', 'Neon', 'Quiet'];
 const demoNouns = ['Atlas', 'Comet', 'Falcon', 'Lotus', 'Orbit', 'Cedar'];
 const demoNames = ['Maya', 'Sam', 'Jordan', 'Priya'];
+const PRESET_CATEGORIES = [
+  'Cities',
+  'Countries',
+  'Sports',
+  'Jobs',
+  'Animals',
+  'Foods',
+  'Movies',
+  'TV Shows',
+  'Celebrities',
+  'Fictional Characters',
+  'Superheroes',
+  'Video Games',
+  'Musicians',
+  'Brands',
+  'Historical Figures',
+  'Car Brands',
+  'Colors',
+  'Fruits',
+  'Ice Cream Flavors',
+  'Musical Instruments',
+  'School Subjects',
+  'Hobbies',
+  'Book Titles',
+  'Board Games',
+  'Holiday Destinations',
+  'Fast Food Chains',
+];
 const mk = (id: string, name: string): Player => ({
   id,
   name,
@@ -471,7 +499,13 @@ function App() {
         <Card title="Host a game" back={() => { setError(''); setScreen('home'); }}>
           <form onSubmit={host}>
             <Field label="Your name" value={name} set={setName} placeholder="Param" />
-            <Field label="Secret category" value={category} set={setCategory} placeholder="Cities" />
+            <Field
+              label="Secret category"
+              value={category}
+              set={setCategory}
+              placeholder="Pick a preset or type your own"
+            />
+            <CategoryPresets value={category} onSelect={setCategory} />
             <label className="timer-row">
               Reveal timer
               <button
@@ -696,21 +730,39 @@ function App() {
             <div className="theme secret-theme">
               <b>Theme</b>
               {isHost ? (
-                <div className="theme-edit">
-                  <input
-                    aria-label="Room theme"
-                    value={themeDraft}
-                    onChange={e => setThemeDraft(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="mini"
-                    disabled={!themeDraft.trim() || themeDraft.trim() === (room.settings?.category || '')}
-                    onClick={() => changeTheme(themeDraft.trim())}
+                <>
+                  <form
+                    className="theme-edit"
+                    onSubmit={e => {
+                      e.preventDefault();
+                      const trimmed = themeDraft.trim();
+                      if (trimmed && trimmed !== (room.settings?.category || '')) {
+                        changeTheme(trimmed);
+                      }
+                    }}
                   >
-                    {themeSaved ? 'Saved' : 'Save'}
-                  </button>
-                </div>
+                    <input
+                      aria-label="Room theme"
+                      placeholder="Type a custom theme"
+                      value={themeDraft}
+                      onChange={e => setThemeDraft(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="mini"
+                      disabled={!themeDraft.trim() || themeDraft.trim() === (room.settings?.category || '')}
+                    >
+                      {themeSaved ? 'Saved' : 'Save'}
+                    </button>
+                  </form>
+                  <CategoryPresets
+                    value={themeDraft}
+                    onSelect={next => {
+                      setThemeDraft(next);
+                      if (next !== (room.settings?.category || '')) changeTheme(next);
+                    }}
+                  />
+                </>
               ) : (
                 <span>{room.settings?.category}</span>
               )}
@@ -1013,6 +1065,47 @@ function Field({
       {label}
       <input value={value} onChange={e => set(e.target.value)} placeholder={placeholder} />
     </label>
+  );
+}
+
+function CategoryPresets({
+  value,
+  onSelect,
+}: {
+  value: string;
+  onSelect: (category: string) => void;
+}) {
+  const normalized = value.trim().toLowerCase();
+  function pickRandom() {
+    const pool = PRESET_CATEGORIES.filter(c => c.toLowerCase() !== normalized);
+    const choice = pool[Math.floor(Math.random() * pool.length)] || PRESET_CATEGORIES[0];
+    onSelect(choice);
+  }
+  return (
+    <div className="preset-block">
+      <div className="preset-head">
+        <span>Presets (or type your own above)</span>
+        <button type="button" className="preset-chip random" onClick={pickRandom}>
+          Random
+        </button>
+      </div>
+      <div className="preset-list" role="group" aria-label="Preset categories">
+        {PRESET_CATEGORIES.map(preset => {
+          const active = preset.toLowerCase() === normalized;
+          return (
+            <button
+              key={preset}
+              type="button"
+              className={active ? 'preset-chip active' : 'preset-chip'}
+              aria-pressed={active}
+              onClick={() => onSelect(preset)}
+            >
+              {preset}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
