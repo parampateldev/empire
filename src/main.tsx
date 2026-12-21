@@ -663,9 +663,15 @@ function App() {
             <p className="eyebrow">Room {code}</p>
             <h2>EMPIRE</h2>
           </div>
-          {qr && <img src={qr} alt={`QR code to join room ${code}`} />}
         </div>
+        {!isHost && room.settings?.category && (
+          <div className="category-banner">
+            <b>Category</b>
+            <strong>{room.settings.category}</strong>
+          </div>
+        )}
         <div className="share">
+          {qr && <img src={qr} alt={`QR code to join room ${code}`} />}
           <span>{share}</span>
           <button className="mini" onClick={copyLink}>
             {copied ? 'Copied!' : 'Copy link'}
@@ -727,46 +733,42 @@ function App() {
             </div>
           </div>
           <div className="secret">
-            <div className="theme secret-theme">
-              <b>Theme</b>
-              {isHost ? (
-                <>
-                  <form
-                    className="theme-edit"
-                    onSubmit={e => {
-                      e.preventDefault();
-                      const trimmed = themeDraft.trim();
-                      if (trimmed && trimmed !== (room.settings?.category || '')) {
-                        changeTheme(trimmed);
-                      }
-                    }}
-                  >
-                    <input
-                      aria-label="Room theme"
-                      placeholder="Type a custom theme"
-                      value={themeDraft}
-                      onChange={e => setThemeDraft(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="mini"
-                      disabled={!themeDraft.trim() || themeDraft.trim() === (room.settings?.category || '')}
-                    >
-                      {themeSaved ? 'Saved' : 'Save'}
-                    </button>
-                  </form>
-                  <CategoryPresets
+            {isHost && (
+              <div className="theme secret-theme">
+                <b>Theme</b>
+                <form
+                  className="theme-edit"
+                  onSubmit={e => {
+                    e.preventDefault();
+                    const trimmed = themeDraft.trim();
+                    if (trimmed && trimmed !== (room.settings?.category || '')) {
+                      changeTheme(trimmed);
+                    }
+                  }}
+                >
+                  <input
+                    aria-label="Room theme"
+                    placeholder="Type a custom theme"
                     value={themeDraft}
-                    onSelect={next => {
-                      setThemeDraft(next);
-                      if (next !== (room.settings?.category || '')) changeTheme(next);
-                    }}
+                    onChange={e => setThemeDraft(e.target.value)}
                   />
-                </>
-              ) : (
-                <span>{room.settings?.category}</span>
-              )}
-            </div>
+                  <button
+                    type="submit"
+                    className="mini"
+                    disabled={!themeDraft.trim() || themeDraft.trim() === (room.settings?.category || '')}
+                  >
+                    {themeSaved ? 'Saved' : 'Save'}
+                  </button>
+                </form>
+                <CategoryPresets
+                  value={themeDraft}
+                  onSelect={next => {
+                    setThemeDraft(next);
+                    if (next !== (room.settings?.category || '')) changeTheme(next);
+                  }}
+                />
+              </div>
+            )}
             <p>Choose your secret word</p>
             <small>Pick a word that fits the theme. Only the host will see who submitted it.</small>
             {room.players?.[uid]?.submitted ? (
@@ -876,7 +878,7 @@ function Board({
           <select value={b} onChange={e => setB(e.target.value)}>
             {alive.map(p => (
               <option key={p.id} value={p.id}>
-                {submissions[p.id]?.word ? `${submissions[p.id].word} (${p.name})` : p.name}
+                {p.name}
               </option>
             ))}
           </select>
