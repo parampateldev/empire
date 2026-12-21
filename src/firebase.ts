@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import { getDatabase, ref, set, onValue, update, get, remove, serverTimestamp } from 'firebase/database';
-import type { Player, Phase } from './game';
+import type { Capture, Player, Phase } from './game';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyCIYSw-jdZAlp0WSoHeGTnAipcsgTI1dLI',
@@ -21,7 +21,9 @@ export type Room = {
   hostId: string;
   phase: Phase;
   createdAt: number;
-  settings: { revealSeconds: number; category: string; timerOff?: boolean };
+  settings: { revealSeconds: number; category: string; timerOff?: boolean; shareList?: boolean };
+  // Readable by everyone in the room. `reveal` exists only while the host is sharing the list.
+  state?: { reveal?: Reveal | null; captures?: Capture[] };
   players: Record<string, Player>;
 };
 
@@ -106,23 +108,40 @@ export async function beginReveal(code: string, hostId: string) {
   if (words.length < 1) throw new Error('No words submitted yet');
   // A reveal with endsAt=0 has no timer: it stays up until the host hides it.
   const endsAt = room.settings?.timerOff ? 0 : Date.now() + (room.settings?.revealSeconds || 30) * 1000;
-  await set(revealRef(code), { words: words.sort(() => Math.random() - 0.5), endsAt });
-  await set(ref(db!, `empire/rooms/${code}/phase`), 'reveal');
+  const list: Reveal = { words: words.sort(() => Math.random() - 0.5), endsAt };
+  await set(revealRef(code), list);
+  await update(ref(db!), {
+    [`empire/rooms/${code}/phase`]: 'reveal',
+    [`empire/rooms/${code}/state/reveal`]: room.settings?.shareList ? list : null,
+  });
+}
+
+// Pass the live list when toggling mid-reveal so players gain or lose it at once.
+export async function saveShareList(code: string, hostId: string, share: boolean, live: Reveal | null) {
+  const snap = await get(roomRef(code));
+  if (snap.val()?.hostId !== hostId) throw new Error('Only the host can share the list');
+  await update(ref(db!), {
+    [`empire/rooms/${code}/settings/shareList`]: share,
+    [`empire/rooms/${code}/state/reveal`]: share ? live : null,
+  });
 }
 
 export async function hideReveal(code: string, hostId: string) {
   const snap = await get(roomRef(code));
   if (snap.val()?.hostId !== hostId) return;
-  await set(ref(db!, `empire/rooms/${code}/phase`), 'playing');
+  await update(ref(db!), {
+    [`empire/rooms/${code}/phase`]: 'playing',
+    [`empire/rooms/${code}/state/reveal`]: null,
+  });
   await remove(revealRef(code));
 }
 
-export async function savePlayers(code: string, hostId: string, players: Record<string, Player>, phase?: Phase) {
+export async function savePlayers(code: string, hostId: string, players: Record<string, Player>, captures: Capture[], phase?: Phase) {
   const snap = await get(roomRef(code));
   if (snap.val()?.hostId !== hostId) throw new Error('Only the host can update the board');
   // Write each player at its own path: the rules grant the host writes under
   // players/$uid, but not a blanket set on the whole players node.
-  const paths: Record<string, Player | string> = {};
+  const paths: Record<string, Player | Capture[] | string> = { [`empire/rooms/${code}/state/captures`]: captures };
   for (const p of Object.values(players)) paths[`empire/rooms/${code}/players/${p.id}`] = p;
   if (phase) paths[`empire/rooms/${code}/phase`] = phase;
   await update(ref(db!), paths);
@@ -152,6 +171,7 @@ export async function resetRound(code: string, hostId: string) {
   if (room.hostId !== hostId) throw new Error('Only the host can start a new round');
   const paths: Record<string, Player | string | null> = {
     [`empire/rooms/${code}/phase`]: 'lobby',
+    [`empire/rooms/${code}/state`]: null,
     [`empire/hostReveals/${code}`]: null,
   };
   for (const p of Object.values(room.players || {})) {

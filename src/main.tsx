@@ -17,13 +17,14 @@ import {
   saveTheme,
   saveTimerOff,
   saveRevealSeconds,
+  saveShareList,
   resetRound,
   leaveRoom,
   removePlayer,
   type Room,
   type Reveal,
 } from './firebase';
-import { capture, parseRoom, remainingMs, roomCode, winner, type Player } from './game';
+import { capture, captureEntry, parseRoom, remainingMs, roomCode, undoCapture, winner, type Capture, type Player } from './game';
 
 const demoAdjectives = ['Amber', 'Velvet', 'Silver', 'Golden', 'Neon', 'Quiet'];
 const demoNouns = ['Atlas', 'Comet', 'Falcon', 'Lotus', 'Orbit', 'Cedar'];
@@ -351,6 +352,21 @@ function App() {
     }
   }
 
+  async function toggleShareList() {
+    if (!room || !isHost) return;
+    const next = !room.settings?.shareList;
+    setError('');
+    try {
+      if (demo) {
+        setRoom({ ...room, settings: { ...room.settings, shareList: next } });
+      } else {
+        await saveShareList(code, uid, next, room.phase === 'reveal' ? reveal : null);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  }
+
   async function changeRevealSeconds(nextSeconds: number) {
     if (!room || !isHost) return;
     setError('');
@@ -373,7 +389,7 @@ function App() {
         const players = Object.fromEntries(
           Object.values(room.players || {}).map(p => [p.id, mk(p.id, p.name)])
         );
-        setRoom({ ...room, phase: 'lobby', players });
+        setRoom({ ...room, phase: 'lobby', players, state: {} });
       } else {
         await resetRound(code, uid);
       }
@@ -443,11 +459,30 @@ function App() {
     setError('');
     try {
       const players = capture(room.players || {}, a, b);
+      const captures = [...(room.state?.captures || []), captureEntry(room.players || {}, a, b)];
       const win = winner(players);
       if (demo) {
-        setRoom({ ...room, players, phase: win ? 'finished' : 'playing' });
+        setRoom({ ...room, players, state: { ...room.state, captures }, phase: win ? 'finished' : 'playing' });
       } else {
-        await savePlayers(code, uid, players, win ? 'finished' : undefined);
+        await savePlayers(code, uid, players, captures, win ? 'finished' : undefined);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  async function undoLast() {
+    const log = room?.state?.captures || [];
+    const last = log.at(-1);
+    if (!room || !isHost || !last) return;
+    setError('');
+    try {
+      const players = undoCapture(room.players || {}, last);
+      const captures = log.slice(0, -1);
+      if (demo) {
+        setRoom({ ...room, players, state: { ...room.state, captures }, phase: 'playing' });
+      } else {
+        await savePlayers(code, uid, players, captures, 'playing');
       }
     } catch (err) {
       fail(err);
@@ -590,7 +625,10 @@ function App() {
             ) : (
               <p className="timer-off">Timer off. Hide the list when you're done.</p>
             )}
-            <p>Only you can see this list</p>
+            <div className="reveal-share">
+              <b>Everyone sees the list</b>
+              <Toggle on={Boolean(room.settings?.shareList)} label="Everyone sees the list" onClick={toggleShareList} />
+            </div>
             <div className="word-grid">
               {reveal.words.map((w, idx) => (
                 <span key={`${w}-${idx}`}>{w}</span>
@@ -608,6 +646,25 @@ function App() {
         <Page {...pageProps}>
           <div className="loader">Preparing the list…</div>
           <ErrorText text={error} />
+        </Page>
+      );
+    }
+    const shared = room.state?.reveal;
+    if (shared?.words?.length && (!shared.endsAt || remainingMs(shared.endsAt, now) > 0)) {
+      return (
+        <Page {...pageProps}>
+          <section className="reveal">
+            {shared.endsAt > 0 && (
+              <div className="timer">{Math.ceil(remainingMs(shared.endsAt, now) / 1000)}</div>
+            )}
+            <ScreenshotShield>
+              <div className="word-grid">
+                {shared.words.map((w, idx) => (
+                  <span key={`${w}-${idx}`}>{w}</span>
+                ))}
+              </div>
+            </ScreenshotShield>
+          </section>
         </Page>
       );
     }
@@ -640,6 +697,8 @@ function App() {
           onToggleTimer={toggleTimer}
           onChangeRevealSeconds={changeRevealSeconds}
           onPlayAgain={playAgain}
+          onToggleShareList={toggleShareList}
+          onUndo={undoLast}
         />
         <ErrorText text={error} />
       </Page>
@@ -700,6 +759,14 @@ function App() {
               </div>
             ))}
             <div className="lobby-settings">
+              <div className="setting-row share-row">
+                <b>Everyone sees the list</b>
+                {isHost ? (
+                  <Toggle on={Boolean(room.settings?.shareList)} label="Everyone sees the list" onClick={toggleShareList} />
+                ) : (
+                  <span>{room.settings?.shareList ? 'On' : 'Off'}</span>
+                )}
+              </div>
               <div className="setting-row">
                 <b>Reveal timer</b>
                 {isHost ? (
@@ -817,6 +884,8 @@ function Board({
   onToggleTimer,
   onChangeRevealSeconds,
   onPlayAgain,
+  onToggleShareList,
+  onUndo,
 }: {
   room: Room;
   host: boolean;
@@ -829,10 +898,13 @@ function Board({
   onToggleTimer: () => void;
   onChangeRevealSeconds: (seconds: number) => void;
   onPlayAgain: () => void;
+  onToggleShareList: () => void;
+  onUndo: () => void;
 }) {
   const players = room.players || {};
   const alive = Object.values(players).filter(p => p && p.id && p.name && !p.eliminated);
   const win = winner(players);
+  const last: Capture | undefined = room.state?.captures?.at(-1);
   const [a, setA] = useState(alive[0]?.id || '');
   const [b, setB] = useState(alive[1]?.id || '');
 
@@ -887,10 +959,18 @@ function Board({
           </button>
         </div>
       )}
+      {host && last && (
+        <button className="ghost undo" onClick={onUndo}>
+          ↶ Undo: {players[last.by]?.name || 'Player left'} captured {players[last.target]?.name || 'Player left'}
+        </button>
+      )}
       {host && !win && (
         <div className="board-controls">
           <button className="ghost reveal-again" onClick={onRevealAgain}>
             Reveal the list again
+          </button>
+          <button className="board-timer" aria-pressed={Boolean(room.settings?.shareList)} onClick={onToggleShareList}>
+            Everyone sees the list: {room.settings?.shareList ? 'on' : 'off'}
           </button>
           <button className="board-timer" onClick={onToggleTimer}>
             Reveal timer: {timerOff ? 'off' : `on (${revealSeconds}s)`}
@@ -920,7 +1000,14 @@ function Board({
 }
 
 function EmpireMap({ players }: { players: Record<string, Player> }) {
-  const leaders = Object.values(players).filter(p => p && p.id && p.name && !p.eliminated);
+  const everyone = Object.values(players).filter(p => p && p.id && p.name);
+  const leaders = everyone.filter(p => !p.eliminated);
+  const membersOf = (p: Player) => (p.members || []).map(id => players[id]).filter(Boolean);
+  const empires = leaders.filter(p => membersOf(p).length > 0);
+  const solo = leaders.filter(p => membersOf(p).length === 0);
+  // Color follows the player, not their position, so it stays put as others are captured.
+  const accent = (p: Player) =>
+    ({ '--tree-accent': `var(--tree-${everyone.indexOf(p) % 5})` }) as React.CSSProperties;
   return (
     <section className="empire-map" aria-label="Live empire map">
       <div className="map-heading">
@@ -933,43 +1020,94 @@ function EmpireMap({ players }: { players: Record<string, Player> }) {
         </span>
       </div>
       <p className="map-help">
-        Each leader starts alone. Captured players branch beneath the empire they joined.
+        Each leader starts alone. Captured players appear inside the empire they joined.
       </p>
-      <div className="empire-grove">
-        {leaders.map((leader, index) => {
-          const members = (leader.members || []).map(id => players[id]).filter(Boolean);
-          return (
-            <article
-              className="empire-tree"
-              key={leader.id}
-              style={{ '--tree-accent': `var(--tree-${index % 5})` } as React.CSSProperties}
-            >
-              <div className="leader-node">
-                <i>{leader.name[0]}</i>
-                <div>
+      {empires.length > 0 && (
+        <div className="empire-cards">
+          {empires.map(leader => {
+            const members = membersOf(leader);
+            return (
+              <article className="empire-card" key={leader.id} style={accent(leader)}>
+                <div className="leader-node">
+                  <i>{leader.name[0]}</i>
                   <strong>{leader.name}</strong>
-                  <small>{members.length ? `Leads ${members.length + 1}` : 'Independent'}</small>
+                  <b>{members.length + 1}</b>
                 </div>
-              </div>
-              {members.length > 0 && (
-                <div className="tree-branches">
-                  {members.map((member, memberIndex) => (
-                    <div className="member-branch" key={member.id}>
-                      <span className="branch-line" />
-                      <div className="member-node">
-                        <i>{member.name[0]}</i>
-                        <span>{member.name}</span>
-                        <small>{memberIndex === 0 ? 'Captured' : 'In empire'}</small>
-                      </div>
-                    </div>
+                <ul>
+                  {members.map(m => (
+                    <li className="member-node" key={m.id}>
+                      {m.name}
+                    </li>
                   ))}
-                </div>
-              )}
-            </article>
-          );
-        })}
-      </div>
+                </ul>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {solo.length > 0 && (
+        <div className="solo-grid">
+          {solo.map(p => (
+            <div className="solo-node" key={p.id} style={accent(p)}>
+              <i>{p.name[0]}</i>
+              <strong>{p.name}</strong>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
+  );
+}
+
+function Toggle({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button type="button" className={on ? 'toggle on' : 'toggle'} aria-label={label} aria-pressed={on} onClick={onClick}>
+      {on ? 'On' : 'Off'}
+    </button>
+  );
+}
+
+// Browsers have no API to block screenshots. This removes the list from the page
+// whenever a capture shortcut starts or the page loses focus. Phone hardware-button
+// screenshots send no event to a web page, so those cannot be stopped here.
+function ScreenshotShield({ children }: { children: React.ReactNode }) {
+  const [covered, setCovered] = useState(() => document.hidden || !document.hasFocus());
+  useEffect(() => {
+    const cover = () => setCovered(true);
+    const onVisibility = () => {
+      if (document.hidden) cover();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const command = e.metaKey || e.ctrlKey;
+      const shortcut = (e.metaKey && e.shiftKey) || (command && ['p', 's'].includes(e.key.toLowerCase()));
+      if (e.key === 'PrintScreen' || shortcut) cover();
+    };
+    window.addEventListener('blur', cover);
+    window.addEventListener('pagehide', cover);
+    window.addEventListener('beforeprint', cover);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKey, true);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', cover);
+      window.removeEventListener('pagehide', cover);
+      window.removeEventListener('beforeprint', cover);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKey, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+  if (covered) {
+    return (
+      <button type="button" className="shield-cover" onClick={() => setCovered(false)}>
+        Tap to show
+      </button>
+    );
+  }
+  return (
+    <div className="shield" onContextMenu={e => e.preventDefault()}>
+      {children}
+    </div>
   );
 }
 
@@ -1006,8 +1144,8 @@ function Page({
                 <b>Join and choose.</b> Enter a private word that fits the room theme.
               </li>
               <li>
-                <b>Reveal.</b> The host sees the full list, on a timer unless the room turns it off,
-                and can bring it back later.
+                <b>Reveal.</b> The host sees the full list and can choose to show it to everyone. It runs on
+                a timer unless the room turns it off, and the host can bring it back later.
               </li>
               <li>
                 <b>Guess aloud.</b> On your turn, name a player and the word you think they chose.
