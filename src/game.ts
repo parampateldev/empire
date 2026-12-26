@@ -25,6 +25,7 @@ export function undoCapture(players:Record<string,Player>,entry:Capture){
 }
 export function winner(players:Record<string,Player>){const alive=Object.values(players).filter(p=>!p.eliminated);return alive.length===1&&Object.keys(players).length>1?alive[0]:null}
 export function remainingMs(revealEndsAt:number,now=Date.now()){return Math.max(0,revealEndsAt-now)}
+export const TURN_SECONDS=30;
 export function parseRoom(pathname:string,search:string){
   const qs=new URLSearchParams(search).get('room')?.toUpperCase();
   if(qs)return qs;

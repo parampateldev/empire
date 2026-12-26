@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import { getDatabase, ref, set, onValue, update, get, remove, serverTimestamp } from 'firebase/database';
-import type { Capture, Player, Phase } from './game';
+import { TURN_SECONDS, type Capture, type Player, type Phase } from './game';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyCIYSw-jdZAlp0WSoHeGTnAipcsgTI1dLI',
@@ -23,7 +23,7 @@ export type Room = {
   createdAt: number;
   settings: { revealSeconds: number; category: string; timerOff?: boolean; shareList?: boolean };
   // Readable by everyone in the room. `reveal` exists only while the host is sharing the list.
-  state?: { reveal?: Reveal | null; captures?: Capture[] };
+  state?: { reveal?: Reveal | null; captures?: Capture[]; turnEndsAt?: number | null };
   players: Record<string, Player>;
 };
 
@@ -141,7 +141,10 @@ export async function savePlayers(code: string, hostId: string, players: Record<
   if (snap.val()?.hostId !== hostId) throw new Error('Only the host can update the board');
   // Write each player at its own path: the rules grant the host writes under
   // players/$uid, but not a blanket set on the whole players node.
-  const paths: Record<string, Player | Capture[] | string> = { [`empire/rooms/${code}/state/captures`]: captures };
+  const paths: Record<string, Player | Capture[] | string | null> = {
+    [`empire/rooms/${code}/state/captures`]: captures,
+    [`empire/rooms/${code}/state/turnEndsAt`]: null,
+  };
   for (const p of Object.values(players)) paths[`empire/rooms/${code}/players/${p.id}`] = p;
   if (phase) paths[`empire/rooms/${code}/phase`] = phase;
   await update(ref(db!), paths);
@@ -163,6 +166,12 @@ export async function saveRevealSeconds(code: string, hostId: string, revealSeco
   const snap = await get(roomRef(code));
   if (snap.val()?.hostId !== hostId) throw new Error('Only the host can change the reveal time');
   await set(ref(db!, `empire/rooms/${code}/settings/revealSeconds`), revealSeconds);
+}
+
+export async function startTurn(code: string, hostId: string) {
+  const snap = await get(roomRef(code));
+  if (snap.val()?.hostId !== hostId) throw new Error('Only the host can start the timer');
+  await set(ref(db!, `empire/rooms/${code}/state/turnEndsAt`), Date.now() + TURN_SECONDS * 1000);
 }
 
 export async function resetRound(code: string, hostId: string) {

@@ -63,3 +63,4 @@
 .shield{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .shield-cover{display:block;width:100%;min-height:260px;margin:40px 0;border-radius:8px;background:#000;color:#fff}
 @media print{.shield{display:none}}
+.turn-timer{display:flex;flex-wrap:wrap;align-items:center;gap:20px;margin:18px 0}.turn-timer b{font:600 72px/1 Playfair Display,serif;font-variant-numeric:lining-nums tabular-nums}.turn-timer b.low{color:#bd3e29}

@@ -18,13 +18,14 @@ import {
   saveTimerOff,
   saveRevealSeconds,
   saveShareList,
+  startTurn,
   resetRound,
   leaveRoom,
   removePlayer,
   type Room,
   type Reveal,
 } from './firebase';
-import { capture, captureEntry, parseRoom, remainingMs, roomCode, undoCapture, winner, type Capture, type Player } from './game';
+import { capture, captureEntry, parseRoom, remainingMs, roomCode, TURN_SECONDS, undoCapture, winner, type Capture, type Player } from './game';
 
 const demoAdjectives = ['Amber', 'Velvet', 'Silver', 'Golden', 'Neon', 'Quiet'];
 const demoNouns = ['Atlas', 'Comet', 'Falcon', 'Lotus', 'Orbit', 'Cedar'];
@@ -381,6 +382,20 @@ function App() {
     }
   }
 
+  async function startTurnTimer() {
+    if (!room || !isHost) return;
+    setError('');
+    try {
+      if (demo) {
+        setRoom({ ...room, state: { ...room.state, turnEndsAt: Date.now() + TURN_SECONDS * 1000 } });
+      } else {
+        await startTurn(code, uid);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  }
+
   async function playAgain() {
     if (!room || !isHost) return;
     setError('');
@@ -462,7 +477,7 @@ function App() {
       const captures = [...(room.state?.captures || []), captureEntry(room.players || {}, a, b)];
       const win = winner(players);
       if (demo) {
-        setRoom({ ...room, players, state: { ...room.state, captures }, phase: win ? 'finished' : 'playing' });
+        setRoom({ ...room, players, state: { ...room.state, captures, turnEndsAt: null }, phase: win ? 'finished' : 'playing' });
       } else {
         await savePlayers(code, uid, players, captures, win ? 'finished' : undefined);
       }
@@ -480,7 +495,7 @@ function App() {
       const players = undoCapture(room.players || {}, last);
       const captures = log.slice(0, -1);
       if (demo) {
-        setRoom({ ...room, players, state: { ...room.state, captures }, phase: 'playing' });
+        setRoom({ ...room, players, state: { ...room.state, captures, turnEndsAt: null }, phase: 'playing' });
       } else {
         await savePlayers(code, uid, players, captures, 'playing');
       }
@@ -699,6 +714,8 @@ function App() {
           onPlayAgain={playAgain}
           onToggleShareList={toggleShareList}
           onUndo={undoLast}
+          now={now}
+          onStartTurn={startTurnTimer}
         />
         <ErrorText text={error} />
       </Page>
@@ -886,6 +903,8 @@ function Board({
   onPlayAgain,
   onToggleShareList,
   onUndo,
+  now,
+  onStartTurn,
 }: {
   room: Room;
   host: boolean;
@@ -900,10 +919,15 @@ function Board({
   onPlayAgain: () => void;
   onToggleShareList: () => void;
   onUndo: () => void;
+  now: number;
+  onStartTurn: () => void;
 }) {
   const players = room.players || {};
   const alive = Object.values(players).filter(p => p && p.id && p.name && !p.eliminated);
   const win = winner(players);
+  const turnEndsAt = room.state?.turnEndsAt || 0;
+  // Capped so a phone whose clock runs behind never shows more than a full turn.
+  const turnLeft = Math.min(TURN_SECONDS, Math.ceil(remainingMs(turnEndsAt, now) / 1000));
   const last: Capture | undefined = room.state?.captures?.at(-1);
   const [a, setA] = useState(alive[0]?.id || '');
   const [b, setB] = useState(alive[1]?.id || '');
@@ -925,6 +949,18 @@ function Board({
       <p className="muted">
         Guess aloud. The host records a correct capture; the losing empire moves as one.
       </p>
+      {!win && (host || turnEndsAt > 0) && (
+        <div className="turn-timer">
+          {turnEndsAt > 0 && (
+            <b className={turnLeft <= 5 ? 'low' : ''} role="timer">
+              {turnLeft > 0 ? turnLeft : "Time's up"}
+            </b>
+          )}
+          {host && (
+            <button onClick={onStartTurn}>{turnEndsAt > 0 ? 'Restart timer' : `Start ${TURN_SECONDS}s timer`}</button>
+          )}
+        </div>
+      )}
       {host && (
         <details className="identity-key">
           <summary>Host identity key</summary>
