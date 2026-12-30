@@ -19,13 +19,14 @@ import {
   saveRevealSeconds,
   saveShareList,
   startTurn,
+  saveSpin,
   resetRound,
   leaveRoom,
   removePlayer,
   type Room,
   type Reveal,
 } from './firebase';
-import { capture, captureEntry, parseRoom, remainingMs, roomCode, TURN_SECONDS, undoCapture, winner, type Capture, type Player } from './game';
+import { capture, captureEntry, parseRoom, remainingMs, roomCode, spinAngle, spinWheel, TURN_SECONDS, undoCapture, winner, type Capture, type Player, type Spin } from './game';
 
 const demoAdjectives = ['Amber', 'Velvet', 'Silver', 'Golden', 'Neon', 'Quiet'];
 const demoNouns = ['Atlas', 'Comet', 'Falcon', 'Lotus', 'Orbit', 'Cedar'];
@@ -396,6 +397,21 @@ function App() {
     }
   }
 
+  async function spin() {
+    if (!room || !isHost) return;
+    setError('');
+    try {
+      const next = spinWheel(wheelNames(room.players || {}));
+      if (demo) {
+        setRoom({ ...room, state: { ...room.state, spin: next } });
+      } else {
+        await saveSpin(code, uid, next);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  }
+
   async function playAgain() {
     if (!room || !isHost) return;
     setError('');
@@ -716,6 +732,7 @@ function App() {
           onUndo={undoLast}
           now={now}
           onStartTurn={startTurnTimer}
+          onSpin={spin}
         />
         <ErrorText text={error} />
       </Page>
@@ -870,6 +887,9 @@ function App() {
             )}
           </div>
         </div>
+        {players.length > 1 && (everyoneReady || room.state?.spin) && (
+          <Wheel names={wheelNames(room.players)} spin={room.state?.spin} onSpin={isHost ? spin : undefined} />
+        )}
         {isHost && (
           <div className="hostbar">
             <span>
@@ -905,6 +925,7 @@ function Board({
   onUndo,
   now,
   onStartTurn,
+  onSpin,
 }: {
   room: Room;
   host: boolean;
@@ -921,6 +942,7 @@ function Board({
   onUndo: () => void;
   now: number;
   onStartTurn: () => void;
+  onSpin: () => void;
 }) {
   const players = room.players || {};
   const alive = Object.values(players).filter(p => p && p.id && p.name && !p.eliminated);
@@ -949,6 +971,9 @@ function Board({
       <p className="muted">
         Guess aloud. The host records a correct capture; the losing empire moves as one.
       </p>
+      {!win && !last && (host || room.state?.spin) && (
+        <Wheel names={wheelNames(players)} spin={room.state?.spin} onSpin={host ? onSpin : undefined} />
+      )}
       {!win && (host || turnEndsAt > 0) && (
         <div className="turn-timer">
           {turnEndsAt > 0 && (
@@ -1031,6 +1056,65 @@ function Board({
           Play again
         </button>
       )}
+    </section>
+  );
+}
+
+const wheelNames = (players: Record<string, Player>) =>
+  Object.values(players)
+    .filter(p => p && p.id && p.name)
+    .map(p => p.name);
+
+const SPIN_MS = 4500;
+const wheelPoint = (turn: number, r: number) =>
+  `${(r * Math.sin(turn * 2 * Math.PI)).toFixed(2)} ${(-r * Math.cos(turn * 2 * Math.PI)).toFixed(2)}`;
+
+// Everyone in the room gets the same spin, so every phone stops on the same name.
+function Wheel({ names, spin, onSpin }: { names: string[]; spin?: Spin | null; onSpin?: () => void }) {
+  const [angle, setAngle] = useState(() => (spin ? spinAngle(spin) : 0));
+  const [spinning, setSpinning] = useState(false);
+  const seen = useRef(spin?.at);
+  useEffect(() => {
+    if (!spin || spin.at === seen.current) return;
+    seen.current = spin.at;
+    setAngle(from => spinAngle(spin, from, 5));
+    setSpinning(true);
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const id = setTimeout(() => setSpinning(false), still ? 0 : SPIN_MS);
+    return () => clearTimeout(id);
+  }, [spin?.at]);
+
+  const slices = spin?.names || names;
+  const n = slices.length;
+  const size = Math.max(5, Math.min(11, 130 / n));
+  return (
+    <section className="wheel" aria-label="Who goes first">
+      <div className="wheel-frame">
+        <svg viewBox="-100 -100 200 200" aria-hidden="true"
+          style={{ transform: `rotate(${angle}deg)`, transitionDuration: spinning ? `${SPIN_MS}ms` : '0ms' }}>
+          {slices.map((name, i) => (
+            <g key={i}>
+              {n === 1 ? (
+                <circle r="98" fill="var(--tree-0)" />
+              ) : (
+                <path d={`M0 0L${wheelPoint(i / n, 98)}A98 98 0 0 1 ${wheelPoint((i + 1) / n, 98)}Z`} fill={`var(--tree-${i % 5})`} />
+              )}
+              <text x="91" fontSize={size} transform={`rotate(${((i + 0.5) / n) * 360 - 90})`}>
+                {name.length > 12 ? `${name.slice(0, 11)}…` : name}
+              </text>
+            </g>
+          ))}
+          <circle r="9" className="wheel-hub" />
+        </svg>
+      </div>
+      <div className="wheel-side">
+        <h3 aria-live="polite">{spin && !spinning ? `${spin.names[spin.pick]} goes first` : 'Who goes first?'}</h3>
+        {onSpin && (
+          <button disabled={spinning} onClick={onSpin}>
+            {spin ? 'Spin again' : 'Spin the wheel'}
+          </button>
+        )}
+      </div>
     </section>
   );
 }

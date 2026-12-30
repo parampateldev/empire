@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import { getDatabase, ref, set, onValue, update, get, remove, serverTimestamp } from 'firebase/database';
-import { TURN_SECONDS, type Capture, type Player, type Phase } from './game';
+import { TURN_SECONDS, type Spin, type Capture, type Player, type Phase } from './game';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyCIYSw-jdZAlp0WSoHeGTnAipcsgTI1dLI',
@@ -23,7 +23,7 @@ export type Room = {
   createdAt: number;
   settings: { revealSeconds: number; category: string; timerOff?: boolean; shareList?: boolean };
   // Readable by everyone in the room. `reveal` exists only while the host is sharing the list.
-  state?: { reveal?: Reveal | null; captures?: Capture[]; turnEndsAt?: number | null };
+  state?: { reveal?: Reveal | null; captures?: Capture[]; turnEndsAt?: number | null; spin?: Spin | null };
   players: Record<string, Player>;
 };
 
@@ -172,6 +172,13 @@ export async function startTurn(code: string, hostId: string) {
   const snap = await get(roomRef(code));
   if (snap.val()?.hostId !== hostId) throw new Error('Only the host can start the timer');
   await set(ref(db!, `empire/rooms/${code}/state/turnEndsAt`), Date.now() + TURN_SECONDS * 1000);
+}
+
+// Writes only the spin, so words, captures and the phase are left alone.
+export async function saveSpin(code: string, hostId: string, spin: Spin) {
+  const snap = await get(roomRef(code));
+  if (snap.val()?.hostId !== hostId) throw new Error('Only the host can spin the wheel');
+  await set(ref(db!, `empire/rooms/${code}/state/spin`), spin);
 }
 
 export async function resetRound(code: string, hostId: string) {
